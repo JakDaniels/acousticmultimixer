@@ -4,6 +4,8 @@ What changed in each release.
 
 ## Unreleased
 
+## 0.3.0 (2026-11-28)
+
 - A silence gate skips voices that are not talking, so the cost follows the talkers (3 talking and 29 idle: 23 % of
   a core instead of 61 %): `silence-threshold` (dBFS RMS, default −50; −150 turns it off) and `silence-hold`
   (default 0.8 s; a voice's room tail is always waited for, so its echoes and reverb die away). The comfort noise of
