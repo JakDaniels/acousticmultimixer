@@ -257,9 +257,23 @@ pub struct Acoustics {
     pub reverb_level: f64,
     /// Closer than this (m) a voice's room sound is turned down, so it stands out from the room; 0 = never.
     pub near_distance: f64,
+    /// The silence gate: an input whose RMS stays below this (dBFS) is skipped (at `SILENCE_OFF` or below, never).
+    pub silence_threshold: f64,
+    /// How long (s) an input stays mixed after it was last louder than the threshold, at least (the room's tail, if
+    /// longer, is waited for too, so its reflections and reverb die away naturally).
+    pub silence_hold: f64,
 }
 
 impl Acoustics {
+    /// The silence gate's threshold as a mean square of samples (0 = no gate).
+    pub fn silence_mean_square(&self) -> f32 {
+        if self.silence_threshold <= SILENCE_OFF {
+            0.0
+        } else {
+            10f64.powf(self.silence_threshold / 10.0) as f32
+        }
+    }
+
     /// The reverb level as a gain (0 = none).
     pub fn reverb_factor(&self) -> f64 {
         if self.reverb_level <= REVERB_OFF {
@@ -284,9 +298,18 @@ impl Default for Acoustics {
             room: crate::rooms::Room::Outdoor,
             reverb_level: 0.0,
             near_distance: DEFAULT_NEAR_DISTANCE,
+            silence_threshold: DEFAULT_SILENCE_THRESHOLD,
+            silence_hold: DEFAULT_SILENCE_HOLD,
         }
     }
 }
+
+/// SpatialAudioServer's own "talking" threshold: idle microphones (comfort noise) sit around −55 dBFS.
+pub const DEFAULT_SILENCE_THRESHOLD: f64 = -50.0;
+/// As SpatialAudioServer's talker hangover, so pauses between words never close the gate.
+pub const DEFAULT_SILENCE_HOLD: f64 = 0.8;
+/// A threshold at or below this turns the silence gate off.
+pub const SILENCE_OFF: f64 = -150.0;
 
 pub const DEFAULT_AIR_ABSORPTION: f64 = 0.1;
 /// About 3 dB down at 4 kHz and 7 dB at 8 kHz straight behind (to be tuned by ear).
@@ -606,6 +629,7 @@ mod tests {
             room: crate::rooms::Room::Outdoor,
             reverb_level: 0.0,
             near_distance: DEFAULT_NEAR_DISTANCE,
+            ..Acoustics::default()
         };
         // Straight ahead: both ears the same, no delay, no filter.
         let [l, r] = ears(&Rendering::CENTRE, &head);
@@ -634,6 +658,7 @@ mod tests {
             room: crate::rooms::Room::Outdoor,
             reverb_level: 0.0,
             near_distance: DEFAULT_NEAR_DISTANCE,
+            ..Acoustics::default()
         };
         let [l, r] = ears(
             &Rendering {
@@ -657,6 +682,7 @@ mod tests {
             room: crate::rooms::Room::Outdoor,
             reverb_level: 0.0,
             near_distance: DEFAULT_NEAR_DISTANCE,
+            ..Acoustics::default()
         };
         let from = |behind: f64| {
             ears(

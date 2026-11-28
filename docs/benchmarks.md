@@ -11,6 +11,20 @@ side includes the Opus encoders or WebRTC, which cost the same either way.
 - **Quiet:** a sine at −80 dB, as decoded comfort noise: real audio to mix. **Silent (GAP):** buffers flagged GAP,
   which aggregators skip.
 
+## 2026-11-28: the silence gate (#2)
+
+Same machine, live (real time, 20 s), 32 participants, `room=small-room`, acousticmultimixer only. "Quiet" voices
+(−80 dB) are below the gate's −50 dBFS threshold:
+
+| case | gate on (default) | gate off (`silence-threshold=-150`) |
+|---|---|---|
+| 32 talking | 59.4 % | 58.4 % |
+| 3 talking, 29 quiet | 23.3 % | 61.2 % |
+| 3 talking, 29 silent (GAP) | 23.2 % | 21.3 % |
+
+Quiet voices now cost what silent (GAP) ones do; the gate's own check (one sum of squares per input buffer) does
+not show.
+
 ## 2026-11-19: step 5 (late reverb)
 
 Same machine and settings, as fast as possible, 32 participants, 30 s, acousticmultimixer only:

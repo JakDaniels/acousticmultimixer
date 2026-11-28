@@ -44,6 +44,10 @@
  * from all around, then a decaying tail (late reverb, its level adjusted by "reverb-level"),
  * relatively louder the further away the voice is, and quieter closer than "near-distance".
  * Changes are taken once per output buffer and ramp across it, so moving does not click.
+ * A silence gate skips voices that are not talking ("silence-threshold", −50 dBFS RMS by
+ * default; idle microphones send comfort noise at about −55), so the cost follows the talkers:
+ * a voice is still mixed for "silence-hold" after it was last louder (or its room's tail, if
+ * longer, so its echoes and reverb die away naturally).
  *
  * The sample rate is not negotiated, as this is not possible to do in a race-free manner. It
  * must instead be configured at element creation time via the "sample-rate" construct-only
@@ -423,6 +427,24 @@ impl ObjectImpl for AcousticMultiMixer {
                     .mutable_playing()
                     .build(),
 
+                glib::ParamSpecDouble::builder("silence-threshold")
+                    .nick("Silence threshold")
+                    .blurb("Voices quieter than this (dBFS RMS) are skipped once their hold and room tail have passed; -150 = never")
+                    .minimum(crate::spatial::SILENCE_OFF)
+                    .maximum(0.0)
+                    .default_value(Acoustics::default().silence_threshold)
+                    .mutable_playing()
+                    .build(),
+
+                glib::ParamSpecDouble::builder("silence-hold")
+                    .nick("Silence hold")
+                    .blurb("How long (s) a voice stays mixed after it was last louder than silence-threshold (at least its room's tail)")
+                    .minimum(0.0)
+                    .maximum(60.0)
+                    .default_value(Acoustics::default().silence_hold)
+                    .mutable_playing()
+                    .build(),
+
                 glib::ParamSpecDouble::builder("reverb-level")
                     .nick("Reverb level")
                     .blurb("The room's late reverb against its usual level (dB); -60 = none")
@@ -644,7 +666,7 @@ impl ObjectImpl for AcousticMultiMixer {
             }
 
             "direction-model" | "air-absorption" | "rear-shadow" | "room" | "reverb-level"
-            | "near-distance" => {
+            | "near-distance" | "silence-threshold" | "silence-hold" => {
                 let state_guard = self.state.lock().unwrap();
                 let state = state_guard.as_ref().expect("state");
                 let mut scene = state.scene.lock().unwrap();
@@ -656,6 +678,8 @@ impl ObjectImpl for AcousticMultiMixer {
                     "air-absorption" => scene.acoustics.air_absorption = value.get().unwrap(),
                     "reverb-level" => scene.acoustics.reverb_level = value.get().unwrap(),
                     "near-distance" => scene.acoustics.near_distance = value.get().unwrap(),
+                    "silence-threshold" => scene.acoustics.silence_threshold = value.get().unwrap(),
+                    "silence-hold" => scene.acoustics.silence_hold = value.get().unwrap(),
                     _ => scene.acoustics.rear_shadow = value.get().unwrap(),
                 }
                 scene.dirty = true;
@@ -768,7 +792,7 @@ impl ObjectImpl for AcousticMultiMixer {
             }
 
             "direction-model" | "air-absorption" | "rear-shadow" | "room" | "reverb-level"
-            | "near-distance" => {
+            | "near-distance" | "silence-threshold" | "silence-hold" => {
                 let state_guard = self.state.lock().unwrap();
                 let state = state_guard.as_ref().expect("state");
                 let acoustics = state.scene.lock().unwrap().acoustics;
@@ -778,6 +802,8 @@ impl ObjectImpl for AcousticMultiMixer {
                     "air-absorption" => acoustics.air_absorption.to_value(),
                     "reverb-level" => acoustics.reverb_level.to_value(),
                     "near-distance" => acoustics.near_distance.to_value(),
+                    "silence-threshold" => acoustics.silence_threshold.to_value(),
+                    "silence-hold" => acoustics.silence_hold.to_value(),
                     _ => acoustics.rear_shadow.to_value(),
                 }
             }

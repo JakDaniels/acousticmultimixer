@@ -171,6 +171,8 @@ fn mixer_direct_link<
     let mixer = gst::ElementFactory::make("acousticmultimixer")
         .property("output-buffer-duration", 10.mseconds())
         .property("max-participants", 33u32)
+        // Exact sums of tiny values (S16 1 and 10 are about -90 dBFS): no silence gate.
+        .property("silence-threshold", -150.0)
         .build()
         .unwrap();
 

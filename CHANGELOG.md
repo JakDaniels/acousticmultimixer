@@ -4,6 +4,13 @@ What changed in each release.
 
 ## Unreleased
 
+- A silence gate skips voices that are not talking, so the cost follows the talkers (3 talking and 29 idle: 23 % of
+  a core instead of 61 %): `silence-threshold` (dBFS RMS, default −50; −150 turns it off) and `silence-hold`
+  (default 0.8 s; a voice's room tail is always waited for, so its echoes and reverb die away). The comfort noise of
+  idle microphones is no longer heard.
+
+## 0.2.0 (2026-11-27)
+
 - Every value of a room preset can be overridden while people talk (`reflection-delays`, `reflection-levels`,
   `wall-cutoff`, `reverb-decay`, `reverb-treble-decay`, `reverb-size`, `room-falloff`, `reflection-spread`,
   `reflection-diffusion`, `near-floor`), and `room-parameters` shows the values in effect; changing the room no

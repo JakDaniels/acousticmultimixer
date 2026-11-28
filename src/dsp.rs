@@ -121,6 +121,13 @@ pub struct Paths {
     reverb: Option<Network>,
     reverb_level: f32,
     reverb_state: Vec<reverb::State>,
+    /// The silence gate: the threshold (a mean square; 0 = none), how many frames a voice stays mixed after it was
+    /// last loud (its hold, or the room's tail if longer), and per speaker the output frame until which it is mixed.
+    /// A gated speaker is skipped entirely; when it is loud again its state is cleared, as after a gap (the room's
+    /// sound of it has died away by then).
+    silence: f32,
+    silence_frames: u64,
+    loud_until: Vec<u64>,
     /// Scratch: one call's reflection signals.
     reflections: [Vec<f32>; 3],
     /// Output frame at which the current buffer starts, and its length.
@@ -167,6 +174,9 @@ impl Paths {
             reverb: None,
             reverb_level: 1.0,
             reverb_state: vec![reverb::State::default(); rows],
+            silence: 0.0,
+            silence_frames: 0,
+            loud_until: vec![0; rows],
             reflections: Default::default(),
             buffer_pos: 0,
             frames: 0,
@@ -290,6 +300,17 @@ impl Paths {
             self.reverb = reverb;
         }
         self.reverb_level = level;
+        self.silence = self.table.silence;
+        let tail = self
+            .room
+            .taps
+            .iter()
+            .map(|t| t.delay_ms / 1000.0)
+            .fold(0.0, f64::max)
+            + self.room.reverb.filter(|_| level > 0.0).map_or(0.0, |r| {
+                r.decay_s.max(r.treble_decay_s) + r.size_ms / 1000.0
+            });
+        self.silence_frames = (self.table.silence_hold.max(tail) * self.rate).ceil() as u64;
         if let Some(net) = &mut self.reverb {
             net.set_level(level);
         }
@@ -330,9 +351,25 @@ impl Paths {
         let width = self.width;
         let h = self.history_len;
         assert!(out.len() >= n * width);
+        let pos = self.buffer_pos + offset as u64;
+
+        // The silence gate: skip a voice that has been quiet for its hold (and its room's tail).
+        if self.silence > 0.0 && n > 0 {
+            let sum: f32 = input
+                .iter()
+                .map(|&x| {
+                    let v = f32::from(x) * scale;
+                    v * v
+                })
+                .sum();
+            if sum / n as f32 >= self.silence {
+                self.loud_until[row] = pos + n as u64 + self.silence_frames;
+            } else if pos >= self.loud_until[row] {
+                return;
+            }
+        }
 
         // The history, then this input, then one zero (so interpolating at the last sample reads in bounds).
-        let pos = self.buffer_pos + offset as u64;
         if self.next_pos[row] != pos {
             self.history[row].fill(0.0);
             self.filter[row * width..(row + 1) * width].fill(0.0);
@@ -767,6 +804,77 @@ mod tests {
         let mut out = vec![0.0; 16];
         p.mix(0, &[0.0f32; 4], 1.0, &mut out, 0);
         assert_eq!(column(&out, 3), [0.0, 0.5, 0.5, 0.0]);
+    }
+
+    /// A path at full gain to the right ear of listener 1, with a silence gate at -50 dBFS held for `hold` s.
+    fn gated(hold: f64) -> impl FnOnce(&mut PathTable) -> Option<Vec<usize>> {
+        move |t: &mut PathTable| {
+            t.silence = 1e-5; // -50 dBFS
+            t.silence_hold = hold;
+            one_path((0.0, 0.0, f32::INFINITY), (1.0, 0.0, f32::INFINITY))(t)
+        }
+    }
+
+    #[test]
+    fn the_silence_gate_skips_a_quiet_voice_once_its_hold_has_passed() {
+        let mut p = Paths::new(2, 4, RATE);
+        p.next_buffer(48, gated(0.002)); // 96 frames
+        let quiet = [0.001f32; 48]; // -60 dBFS
+        assert_eq!(
+            column(&run(&mut p, &quiet), 3),
+            [0.0; 48],
+            "quiet from the start: skipped"
+        );
+
+        p.next_buffer(48, |_| None);
+        assert_eq!(
+            column(&run(&mut p, &[0.5; 48]), 3),
+            [0.5; 48],
+            "loud: mixed"
+        );
+        for _ in 0..2 {
+            p.next_buffer(48, |_| None);
+            assert_eq!(
+                column(&run(&mut p, &quiet), 3),
+                [0.001; 48],
+                "quiet, within the hold: still mixed"
+            );
+        }
+        p.next_buffer(48, |_| None);
+        assert_eq!(
+            column(&run(&mut p, &quiet), 3),
+            [0.0; 48],
+            "the hold has passed: skipped"
+        );
+
+        p.next_buffer(48, |_| None);
+        assert_eq!(
+            column(&run(&mut p, &[0.5; 48]), 3),
+            [0.5; 48],
+            "loud again: mixed at once"
+        );
+    }
+
+    #[test]
+    fn the_silence_gate_waits_for_the_room_s_tail() {
+        let mut p = Paths::new(2, 4, RATE);
+        p.next_buffer(48, |t: &mut PathTable| {
+            t.room = crate::rooms::Room::Hall.params(&Default::default(), None);
+            gated(0.1)(t)
+        });
+        let hall = crate::rooms::Room::Hall.preset().reverb.unwrap();
+        assert!(
+            p.silence_frames as f64 >= hall.decay_s * RATE,
+            "held for the reverb's decay"
+        );
+
+        let mut p = Paths::new(2, 4, RATE);
+        p.next_buffer(48, gated(0.1));
+        assert_eq!(
+            p.silence_frames,
+            (0.1 * RATE).ceil() as u64,
+            "outdoors: the hold alone"
+        );
     }
 
     #[test]

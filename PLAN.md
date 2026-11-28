@@ -152,7 +152,9 @@ gst-launch-1.0 acousticmultimixer name=m sink_1::y=4 sink_2::x=8 \
   `room` (early reflections and reverb: `outdoor`, the default, none; `tiny-room`, `small-room`, `big-room`, `hall`,
   `long-hall`, `cave`, `cathedral`); the aggregator properties
   `minus1mixer` already proxies (`latency`, `force-live`, …); `reverb-level` (#1) and `taper`; the room preset's
-  overrides and `room-parameters` (step 7, #7); the room's dimensions, materials and contents (step 7, #8).
+  overrides and `room-parameters` (step 7, #7); the room's dimensions, materials and contents (step 7, #8);
+  the silence gate, `silence-threshold` (dBFS RMS, default −50; −150 = off) and `silence-hold` (s, default 0.8;
+  #2).
 - Property changes only mark the scene as changed. The gains are recomputed at most once per output buffer, and a
   changed path ramps linearly from the old value to the new one across that buffer (10 ms by default). A new
   participant, or an output just linked, starts at its values: there is nothing to click from.
@@ -291,10 +293,9 @@ everyone still receiving), and capacity (numbers reused, refusal when full or ou
   air.
 - SpatialAudioServer: its spatial suite's "on the left" check required the far ear below −14 dB (a stereo pan's
   silence); now −3 dB, which both models meet.
-- **To decide ([#2](https://github.com/JakDaniels/acousticmultimixer/issues/2)):** a silence gate. Participants who are not talking still produce audio (decoded comfort noise), and
-  with `head` every one of them costs as much as a talker: 47 % against 22 % when they are silent (GAP). Skipping
-  inputs whose buffer peaks below a threshold would make the cost follow the talkers, but changes what is heard
-  (the noise floor goes) and needs a threshold that never cuts quiet speech.
+- **Silence gate ([#2](https://github.com/JakDaniels/acousticmultimixer/issues/2); done 2026-11-28, see "Silence
+  gate" under step 7):** participants who are not talking still produce audio (decoded comfort noise), and with
+  `head` every one of them cost as much as a talker: 47 % against 22 % when they are silent (GAP).
 
 ### Step 4: early reflections and room presets
 - Per path, a few taps (4 to start) from the speaker's history ring: delay and gain from the room preset and the
@@ -465,6 +466,16 @@ deletion or force-push); the release labels `minor`, `major`, `publish`.
   −20…−10 dB (a crowded 30 × 20 × 12 m hall: −15 dB as the hall preset), reflections 6 dB under the physics. Empty
   stone rooms ring for many seconds (an empty 30 × 25 × 12 m cave 9 s): physical, and contents or an override
   shorten them. Hard rooms come out brighter than the presets (no cutoff); to tune by ear.
+- **Silence gate (#2), done 2026-11-28.** Decided: per call, an input's RMS against `silence-threshold` (default
+  −50 dBFS, SpatialAudioServer's own talking threshold, `Media:VadThresholdDb`; an idle Firestorm microphone shows
+  about −55 dB in its admin page, a muted one −100; −150 turns the gate off). A voice is skipped entirely (direct
+  sound, reflections, reverb) once it has been quiet for `silence-hold` (default 0.8 s, SpatialAudioServer's talker
+  hangover, so pauses between words never close it) or the room's tail if longer (its longest tap plus the
+  reverb's longer decay time and its size), so its echoes and reverb die away naturally before it stops being
+  mixed. The first loud call opens it again at once; its state is cleared then, as after a gap (nothing of it is
+  still sounding). Only a speech onset quieter than −50 dBFS could lose its first 10–20 ms. On by default: the
+  noise floor of idle microphones is no longer heard. Live, 32 participants, small room: 3 talking and 29 quiet
+  23 % of a core, against 61 % without the gate (the same as 29 silent, GAP).
 - **Order:** #7, #8; then the silence gate (#2) as its own piece, so tuning rooms by ear is not mixed up with the
   gate's change to what is heard (and the gate must let a skipped voice's reflections and reverb die away, not
   cut them); then geometry (#3).
