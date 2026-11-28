@@ -163,6 +163,8 @@ impl Scene {
         let room = self.room();
         let reflecting = room.reflects();
         paths.reverb = self.acoustics.reverb_factor() as f32;
+        paths.silence = self.acoustics.silence_mean_square();
+        paths.silence_hold = self.acoustics.silence_hold;
 
         for (s, speaker) in self.participants.iter().enumerate() {
             if !speaker.active || speaker.mute || speaker.gain <= 0.0 {
@@ -229,6 +231,9 @@ pub struct PathTable {
     pub diffuse: Vec<f32>,
     pub room: RoomParams,
     pub reverb: f32,
+    /// The silence gate: its threshold as a mean square (0 = none) and its hold (s).
+    pub silence: f32,
+    pub silence_hold: f64,
 }
 
 impl PathTable {
@@ -241,6 +246,8 @@ impl PathTable {
             diffuse: vec![0.0; len],
             room: RoomParams::default(),
             reverb: 1.0,
+            silence: 0.0,
+            silence_hold: 0.0,
         }
     }
 
