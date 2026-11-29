@@ -109,10 +109,27 @@ impl Scene {
         }
     }
 
-    /// What the room's dimensions give, if it has them.
+    /// What the room's dimensions give, if it has them. Their reverb loses treble to real air
+    /// (`PHYSICAL_AIR_ABSORPTION`), whatever `air-absorption` does to the direct sound.
     pub fn derived(&self) -> Option<Derived> {
-        self.room_dimensions
-            .derive(self.params.reference, self.acoustics.air_absorption)
+        self.room_dimensions.derive(
+            self.params.reference,
+            crate::spatial::PHYSICAL_AIR_ABSORPTION,
+        )
+    }
+
+    /// The direct sound's air absorption in effect: `air-absorption` when set, else the room's own: outdoors
+    /// (no room: outdoor without dimensions) `OUTDOOR_AIR_ABSORPTION`, otherwise `INDOOR_AIR_ABSORPTION`.
+    pub fn air_absorption(&self) -> f64 {
+        if self.acoustics.air_absorption >= 0.0 {
+            self.acoustics.air_absorption
+        } else if self.acoustics.room == crate::rooms::Room::Outdoor
+            && !self.room_dimensions.given()
+        {
+            crate::spatial::OUTDOOR_AIR_ABSORPTION
+        } else {
+            crate::spatial::INDOOR_AIR_ABSORPTION
+        }
     }
 
     /// The room's values in effect: the overrides, else what its dimensions give, else its preset's.
@@ -163,6 +180,10 @@ impl Scene {
         let room = self.room();
         let reflecting = room.reflects();
         paths.reverb = self.acoustics.reverb_factor() as f32;
+        let acoustics = crate::spatial::Acoustics {
+            air_absorption: self.air_absorption(),
+            ..self.acoustics
+        };
         paths.silence = self.acoustics.silence_mean_square();
         paths.silence_hold = self.acoustics.silence_hold;
 
@@ -190,7 +211,7 @@ impl Scene {
                 };
                 let reflected = r.gain.powf(room.falloff) * near * speaker.gain * trim;
                 r.gain *= speaker.gain * trim;
-                for (ear, e) in ears(&r, &self.acoustics).into_iter().enumerate() {
+                for (ear, e) in ears(&r, &acoustics).into_iter().enumerate() {
                     let i = s * width + 2 * l + ear;
                     paths.gain[i] = e.gain as f32;
                     paths.delay[i] = e.delay as f32;
@@ -306,6 +327,30 @@ mod tests {
         // Leaving clears what others set for that number.
         scene.leave(0);
         assert!(!scene.participants[1].trims.contains_key(&0));
+    }
+
+    #[test]
+    fn air_absorption_is_the_room_s_unless_set() {
+        use crate::spatial::{INDOOR_AIR_ABSORPTION, OUTDOOR_AIR_ABSORPTION};
+        let mut scene = Scene::new(2);
+        assert_eq!(scene.air_absorption(), OUTDOOR_AIR_ABSORPTION); // outdoor, the default
+        scene.acoustics.room = Room::Hall;
+        assert_eq!(scene.air_absorption(), INDOOR_AIR_ABSORPTION);
+        scene.acoustics.room = Room::Outdoor;
+        scene.room_dimensions.size = [12.0, 10.0, 4.0]; // outdoor with a size is a room
+        assert_eq!(scene.air_absorption(), INDOOR_AIR_ABSORPTION);
+        scene.acoustics.air_absorption = 0.0;
+        assert_eq!(scene.air_absorption(), 0.0); // set: whatever the room
+    }
+
+    #[test]
+    fn a_room_s_reverb_from_its_dimensions_does_not_follow_air_absorption() {
+        let mut scene = Scene::new(2);
+        scene.room_dimensions.size = [30.0, 20.0, 12.0];
+        let before = scene.room().reverb.unwrap();
+        scene.acoustics.air_absorption = 0.7;
+        let after = scene.room().reverb.unwrap();
+        assert_eq!(before.treble_decay_s, after.treble_decay_s);
     }
 
     #[test]

@@ -246,7 +246,8 @@ pub enum DirectionModel {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Acoustics {
     pub direction: DirectionModel,
-    /// High-frequency loss with distance, in dB per metre at 8 kHz (air: about 0.1); 0 = none.
+    /// High-frequency loss of the direct sound with distance, in dB per metre at 8 kHz (air: about 0.1); 0 = none;
+    /// negative = the room's own (`Scene::air_absorption`).
     pub air_absorption: f64,
     /// Head model: the low-pass cut-off (Hz) for a source straight behind, as the outer ears shade sounds from
     /// behind; none at the side and in front. 0 = none.
@@ -311,7 +312,15 @@ pub const DEFAULT_SILENCE_HOLD: f64 = 0.8;
 /// A threshold at or below this turns the silence gate off.
 pub const SILENCE_OFF: f64 = -150.0;
 
-pub const DEFAULT_AIR_ABSORPTION: f64 = 0.1;
+/// "The room's": each room's own value (`OUTDOOR_AIR_ABSORPTION`, `INDOOR_AIR_ABSORPTION`).
+pub const DEFAULT_AIR_ABSORPTION: f64 = -1.0;
+/// Outdoors (and long ranges) distance has little else to show it: a strong dulling, 6 dB at 8 kHz over 10 m (more
+/// than real air, about 0.1, by ear: walking away from a crowd then sounds like distance).
+pub const OUTDOOR_AIR_ABSORPTION: f64 = 0.6;
+/// Indoors the room itself (more room sound for a far voice) shows distance, over shorter ranges.
+pub const INDOOR_AIR_ABSORPTION: f64 = 0.15;
+/// Real air (dB per metre at 8 kHz), for the reverb that room dimensions give, whatever the direct sound uses.
+pub const PHYSICAL_AIR_ABSORPTION: f64 = 0.1;
 /// About 3 dB down at 4 kHz and 7 dB at 8 kHz straight behind (to be tuned by ear).
 pub const DEFAULT_REAR_SHADOW: f64 = 4000.0;
 

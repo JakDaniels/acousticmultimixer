@@ -7,7 +7,7 @@
 //!
 //! - Decay: Eyring's formula per band, T = 0.161 V / (−S ln(1 − ā) + A + 4mV), with ā the surfaces' mean absorption,
 //!   A the absorption of the room's contents (furniture and people, by floor area) and m the air's (treble only,
-//!   from `air-absorption`).
+//!   real air, `PHYSICAL_AIR_ABSORPTION`, whatever `air-absorption` does to the direct sound).
 //! - Size: the mean free path 4V/S, as a time.
 //! - Reflections: the first-order image sources of the six surfaces for a speaker and listener together in the
 //!   middle of the room at ear height; opposite walls equally far away arrive together (one tap, twice the energy).

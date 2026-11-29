@@ -476,6 +476,12 @@ deletion or force-push); the release labels `minor`, `major`, `publish`.
   still sounding). Only a speech onset quieter than −50 dBFS could lose its first 10–20 ms. On by default: the
   noise floor of idle microphones is no longer heard. Live, 32 participants, small room: 3 talking and 29 quiet
   23 % of a core, against 61 % without the gate (the same as 29 silent, GAP).
+- **Air absorption per room (2026-11-29).** Listening outdoors with 28 voices over 100 m, 0.1 dB/m (real air, a
+  one-pole low-pass at 8 kHz) was too mild to hear distance; 0.7 sounded like distance when walking away. Decided:
+  `air-absorption` defaults to the room's own (-1): `OUTDOOR_AIR_ABSORPTION` 0.6 outdoors (outdoor without
+  dimensions), `INDOOR_AIR_ABSORPTION` 0.15 in any room, where the room sound itself shows distance (to tune by ear).
+  It affects the direct sound only: the reverb derived from dimensions uses real air (0.1) for its treble decay, so
+  raising it does not darken rooms. `room-parameters` gives `air-absorption` in effect.
 - **Order:** #7, #8; then the silence gate (#2) as its own piece, so tuning rooms by ear is not mixed up with the
   gate's change to what is heard (and the gate must let a skipped voice's reflections and reverb die away, not
   cut them); then geometry (#3).

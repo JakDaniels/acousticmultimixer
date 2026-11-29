@@ -4,6 +4,12 @@ What changed in each release.
 
 ## Unreleased
 
+- `air-absorption` defaults to the room's own value (-1): 0.6 dB/m outdoors, 0.15 in a room (was 0.1 everywhere), so
+  walking away from voices outdoors dulls them as distance does; `room-parameters` shows the value in effect. It now
+  affects only the direct sound: a room's reverb from its dimensions loses treble to real air (0.1) whatever it is.
+
+## 0.3.0 (2026-11-28)
+
 - A silence gate skips voices that are not talking, so the cost follows the talkers (3 talking and 29 idle: 23 % of
   a core instead of 61 %): `silence-threshold` (dBFS RMS, default −50; −150 turns it off) and `silence-hold`
   (default 0.8 s; a voice's room tail is always waited for, so its echoes and reverb die away). The comfort noise of

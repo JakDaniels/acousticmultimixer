@@ -35,7 +35,8 @@
  * that way. Level falls with distance by the element's "distance-model",
  * "reference-distance", "rolloff" and "max-range" (fading out smoothly from "taper" × max-range,
  * by default the last quarter, so voices do not cut off), and distant voices lose high frequencies
- * ("air-absorption"). Direction ("direction-model"): "head" (default) gives the far ear the
+ * ("air-absorption"; by default the room's own: 0.6 dB/m at 8 kHz outdoors, where distance has
+ * little else to show it, 0.15 in a room, whose own sound shows it). Direction ("direction-model"): "head" (default) gives the far ear the
  * voice later (up to 0.66 ms), quieter and duller, as a head between the ears would, and
  * voices behind duller in both ears ("rear-shadow"), as the outer ears make them; "pan" is a
  * constant-power stereo pan (silent in the far ear at the side; with air-absorption=0, the same
@@ -405,8 +406,8 @@ impl ObjectImpl for AcousticMultiMixer {
 
                 glib::ParamSpecDouble::builder("air-absorption")
                     .nick("Air absorption")
-                    .blurb("High-frequency loss with distance, dB per metre at 8 kHz (air: about 0.1; 0 = none)")
-                    .minimum(0.0)
+                    .blurb("High-frequency loss of the direct sound with distance, dB per metre at 8 kHz (air: about 0.1; 0 = none; -1 = the room's: 0.6 outdoors, 0.15 in a room)")
+                    .minimum(-1.0)
                     .maximum(10.0)
                     .default_value(Acoustics::default().air_absorption)
                     .mutable_playing()
@@ -929,6 +930,7 @@ fn room_parameters(scene: &Scene) -> gst::Structure {
         .field("reflection-spread", room.spread)
         .field("reflection-diffusion", room.diffusion)
         .field("near-floor", room.near_floor)
+        .field("air-absorption", scene.air_absorption())
         .field("overridden", gst::Array::new(overridden))
         .field("derived", gst::Array::new(derived))
         .build();
