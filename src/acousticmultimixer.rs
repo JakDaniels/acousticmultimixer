@@ -50,6 +50,16 @@
  * a voice is still mixed for "silence-hold" after it was last louder (or its room's tail, if
  * longer, so its echoes and reverb die away naturally).
  *
+ * Inputs that are not voices (a loudspeaker, music, rain) have three more pad properties. A
+ * cone makes the level depend on the direction the input is heard from, as in OpenAL and Web
+ * Audio: full within "cone-inner" (the whole angle, degrees, around the way it faces: "yaw",
+ * "pitch"), "cone-outer-gain" beyond "cone-outer", and a low-pass at "cone-outer-cutoff" there;
+ * the room's reflections and reverb get its level averaged over all directions, so one facing
+ * away is still heard through the room. "reference-distance", "rolloff" and "max-range" on the
+ * pad give the input its own distance curve (-1, the default: the element's). And its own
+ * "silence-threshold" (-150: never gated, as music needs its quiet passages; -200, the
+ * default: the element's). With none of them set, inputs sound exactly as before.
+ *
  * The sample rate is not negotiated, as this is not possible to do in a race-free manner. It
  * must instead be configured at element creation time via the "sample-rate" construct-only
  * property. The default sample rate is 48kHz.

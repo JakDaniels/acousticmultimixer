@@ -583,3 +583,36 @@ fn mixer_capacity() {
     assert_eq!(again.name(), "sink_1");
     assert!(mixer.static_pad("mix_1").is_some());
 }
+
+#[test]
+fn an_input_s_cone_range_and_gate_are_pad_properties_with_the_element_s_as_defaults() {
+    init();
+    let mixer = gst::ElementFactory::make("acousticmultimixer")
+        .property("max-participants", 2u32)
+        .build()
+        .unwrap();
+    let pad = mixer.request_pad_simple("sink_0").unwrap();
+
+    // Unset: every direction, the element's curve and gate.
+    assert_eq!(pad.property::<f64>("cone-inner"), 360.0);
+    assert_eq!(pad.property::<f64>("cone-outer-cutoff"), 20000.0);
+    assert_eq!(pad.property::<f64>("max-range"), -1.0);
+    assert_eq!(pad.property::<f64>("silence-threshold"), -200.0);
+
+    pad.set_property("cone-inner", 90.0);
+    pad.set_property("cone-outer", 200.0);
+    pad.set_property("cone-outer-gain", 0.3);
+    pad.set_property("max-range", 150.0);
+    pad.set_property("silence-threshold", -150.0);
+    assert_eq!(pad.property::<f64>("cone-inner"), 90.0);
+    assert_eq!(pad.property::<f64>("cone-outer"), 200.0);
+    assert_eq!(pad.property::<f64>("cone-outer-gain"), 0.3);
+    assert_eq!(pad.property::<f64>("max-range"), 150.0);
+    assert_eq!(pad.property::<f64>("silence-threshold"), -150.0);
+
+    // Back to the element's.
+    pad.set_property("max-range", -1.0);
+    pad.set_property("silence-threshold", -200.0);
+    assert_eq!(pad.property::<f64>("max-range"), -1.0);
+    assert_eq!(pad.property::<f64>("silence-threshold"), -200.0);
+}

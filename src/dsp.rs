@@ -121,11 +121,11 @@ pub struct Paths {
     reverb: Option<Network>,
     reverb_level: f32,
     reverb_state: Vec<reverb::State>,
-    /// The silence gate: the threshold (a mean square; 0 = none), how many frames a voice stays mixed after it was
+    /// The silence gate: each speaker's threshold (a mean square; 0 = none), how many frames a voice stays mixed after it was
     /// last loud (its hold, or the room's tail if longer), and per speaker the output frame until which it is mixed.
     /// A gated speaker is skipped entirely; when it is loud again its state is cleared, as after a gap (the room's
     /// sound of it has died away by then).
-    silence: f32,
+    silence: Vec<f32>,
     silence_frames: u64,
     loud_until: Vec<u64>,
     /// Scratch: one call's reflection signals.
@@ -174,7 +174,7 @@ impl Paths {
             reverb: None,
             reverb_level: 1.0,
             reverb_state: vec![reverb::State::default(); rows],
-            silence: 0.0,
+            silence: vec![],
             silence_frames: 0,
             loud_until: vec![0; rows],
             reflections: Default::default(),
@@ -300,7 +300,7 @@ impl Paths {
             self.reverb = reverb;
         }
         self.reverb_level = level;
-        self.silence = self.table.silence;
+        self.silence.clone_from(&self.table.silence);
         let tail = self
             .room
             .taps
@@ -354,7 +354,8 @@ impl Paths {
         let pos = self.buffer_pos + offset as u64;
 
         // The silence gate: skip a voice that has been quiet for its hold (and its room's tail).
-        if self.silence > 0.0 && n > 0 {
+        let silence = self.silence.get(row).copied().unwrap_or(0.0);
+        if silence > 0.0 && n > 0 {
             let sum: f32 = input
                 .iter()
                 .map(|&x| {
@@ -362,7 +363,7 @@ impl Paths {
                     v * v
                 })
                 .sum();
-            if sum / n as f32 >= self.silence {
+            if sum / n as f32 >= silence {
                 self.loud_until[row] = pos + n as u64 + self.silence_frames;
             } else if pos >= self.loud_until[row] {
                 return;
@@ -809,7 +810,7 @@ mod tests {
     /// A path at full gain to the right ear of listener 1, with a silence gate at -50 dBFS held for `hold` s.
     fn gated(hold: f64) -> impl FnOnce(&mut PathTable) -> Option<Vec<usize>> {
         move |t: &mut PathTable| {
-            t.silence = 1e-5; // -50 dBFS
+            t.silence = vec![1e-5; 4]; // -50 dBFS for each speaker
             t.silence_hold = hold;
             one_path((0.0, 0.0, f32::INFINITY), (1.0, 0.0, f32::INFINITY))(t)
         }

@@ -11,6 +11,23 @@ side includes the Opus encoders or WebRTC, which cost the same either way.
 - **Quiet:** a sine at −80 dB, as decoded comfort noise: real audio to mix. **Silent (GAP):** buffers flagged GAP,
   which aggregators skip.
 
+## 2026-12-20: inputs with a cone, their own range and no gate (#12)
+
+Same machine, live (real time, 20 s), 32 participants, `room=small-room`, acousticmultimixer only
+(`scripts/bench.py --live --seconds 20 --ours-only --props room=small-room [--sources 8 [--cones]]`). The 8 sources
+are extra inputs among the participants, always playing a tone, nobody listening from them; with `--cones`, each
+has `cone-inner=90 cone-outer=220 cone-outer-gain=0.3 cone-outer-cutoff=3000 max-range=150 silence-threshold=-150`.
+
+| case | no sources | 8 sources | 8 sources with cones, 150 m, no gate |
+|---|---|---|---|
+| 32 talking | 69.9 % | 83.2 % | 82.4 % |
+| 3 talking, 29 quiet | 22.9 % | 43.5 % | 40.6 % |
+| 3 talking, 29 silent (GAP) | 20.5 % | 44.9 % | 36.6 % |
+
+8 sources that never stop cost about 13–24 % of a core, about what 8 more talkers do (they are heard by all 32).
+The cone, the longer range and the gate being off cost nothing measurable: the differences between the last two
+columns are within a run's noise (the cone adds a gain and a cut-off per path, computed when something moves).
+
 ## 2026-11-28: the silence gate (#2)
 
 Same machine, live (real time, 20 s), 32 participants, `room=small-room`, acousticmultimixer only. "Quiet" voices
