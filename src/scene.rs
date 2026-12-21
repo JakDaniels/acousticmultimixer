@@ -9,7 +9,29 @@ use std::collections::BTreeMap;
 
 use crate::dimensions::{Derived, RoomDimensions};
 use crate::rooms::{RoomOverrides, RoomParams};
-use crate::spatial::{Acoustics, DistanceParams, Orientation, ears, render};
+use crate::spatial::{
+    Acoustics, Cone, DistanceParams, Orientation, ears, render, silence_mean_square,
+};
+
+/// An input's own distance curve: each value, when set (`Some`), takes the place of the element's. The model and
+/// the taper stay the element's, so an input given a longer range keeps the room's curve, stretched.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct Range {
+    pub reference: Option<f64>,
+    pub rolloff: Option<f64>,
+    pub max_range: Option<f64>,
+}
+
+impl Range {
+    pub fn apply(&self, params: &DistanceParams) -> DistanceParams {
+        DistanceParams {
+            reference: self.reference.unwrap_or(params.reference),
+            rolloff: self.rolloff.unwrap_or(params.rolloff),
+            max_range: self.max_range.unwrap_or(params.max_range),
+            ..*params
+        }
+    }
+}
 
 /// The room's share of a voice closer than `near` (1 at and beyond it; `near` 0 = always 1), turned down 6 dB per
 /// halving of the distance until `floor` (`rooms::NEAR_FLOOR` unless overridden).
@@ -49,6 +71,13 @@ pub struct Participant {
     pub mute: bool,
     /// As a listener: a gain per speaker (pad number), on top of everything else.
     pub trims: BTreeMap<u32, f64>,
+
+    /// How the voice's level depends on the direction it is heard from (the default: the same in every direction).
+    pub cone: Cone,
+    /// Its own distance curve, where set.
+    pub range: Range,
+    /// Its own silence gate threshold (dBFS RMS; `SILENCE_OFF` or below: never gated); `None`: the element's.
+    pub silence_threshold: Option<f64>,
 }
 
 impl Default for Participant {
@@ -66,6 +95,9 @@ impl Default for Participant {
             gain: 1.0,
             mute: false,
             trims: BTreeMap::new(),
+            cone: Cone::default(),
+            range: Range::default(),
+            silence_threshold: None,
         }
     }
 }
@@ -184,13 +216,20 @@ impl Scene {
             air_absorption: self.air_absorption(),
             ..self.acoustics
         };
-        paths.silence = self.acoustics.silence_mean_square();
+        let silence = self.acoustics.silence_mean_square();
+        paths.silence.resize(self.participants.len(), 0.0);
         paths.silence_hold = self.acoustics.silence_hold;
 
         for (s, speaker) in self.participants.iter().enumerate() {
+            paths.silence[s] = speaker
+                .silence_threshold
+                .map_or(silence, silence_mean_square);
             if !speaker.active || speaker.mute || speaker.gain <= 0.0 {
                 continue;
             }
+            let params = speaker.range.apply(&self.params);
+            let directional = !speaker.cone.everywhere();
+            let average = speaker.cone.average();
             for (l, listener) in self.participants.iter().enumerate() {
                 if l == s || !listener.active || !listener.listening {
                     continue;
@@ -200,7 +239,16 @@ impl Scene {
                     continue;
                 }
                 let positioned = speaker.speaker().is_some() && listener.listener().is_some();
-                let mut r = render(speaker.speaker(), listener.listener(), &self.params);
+                let mut r = render(speaker.speaker(), listener.listener(), &params);
+                // The direct sound by the direction the listener is in from the voice; the room by the average.
+                let (cone, cone_cutoff) =
+                    match (directional, speaker.speaker(), listener.listener()) {
+                        (true, Some(from), Some((to, _))) => {
+                            let angle = Cone::angle(speaker.orientation, from, to);
+                            (speaker.cone.gain(angle), speaker.cone.cutoff(angle))
+                        }
+                        _ => (1.0, f64::INFINITY),
+                    };
                 // Reflections and reverb fall off with distance at three quarters of the direct sound's rate (in
                 // dB), so the further away a voice is, the more of it is the room, yet it still fades; close up,
                 // the room gives way to the voice.
@@ -209,13 +257,13 @@ impl Scene {
                 } else {
                     1.0
                 };
-                let reflected = r.gain.powf(room.falloff) * near * speaker.gain * trim;
+                let reflected = r.gain.powf(room.falloff) * near * speaker.gain * trim * average;
                 r.gain *= speaker.gain * trim;
                 for (ear, e) in ears(&r, &acoustics).into_iter().enumerate() {
                     let i = s * width + 2 * l + ear;
-                    paths.gain[i] = e.gain as f32;
+                    paths.gain[i] = (e.gain * cone) as f32;
                     paths.delay[i] = e.delay as f32;
-                    paths.cutoff[i] = e.cutoff as f32;
+                    paths.cutoff[i] = e.cutoff.min(cone_cutoff) as f32;
                     if reflecting && r.gain > 0.0 {
                         // The directional part follows this ear's share of the direct sound; the diffuse part is
                         // the same in both ears.
@@ -252,8 +300,8 @@ pub struct PathTable {
     pub diffuse: Vec<f32>,
     pub room: RoomParams,
     pub reverb: f32,
-    /// The silence gate: its threshold as a mean square (0 = none) and its hold (s).
-    pub silence: f32,
+    /// The silence gate: each speaker's threshold as a mean square (0 = none), and the hold (s).
+    pub silence: Vec<f32>,
     pub silence_hold: f64,
 }
 
@@ -267,7 +315,7 @@ impl PathTable {
             diffuse: vec![0.0; len],
             room: RoomParams::default(),
             reverb: 1.0,
-            silence: 0.0,
+            silence: vec![],
             silence_hold: 0.0,
         }
     }
@@ -447,5 +495,132 @@ mod tests {
         scene.participants[1].position = [0.25, 0.0, 0.0];
         scene.compute(&mut paths);
         assert!((paths.diffuse[i] - 0.125).abs() < 1e-6);
+    }
+
+    /// Speaker 0 at the origin facing +x, listeners 1 (in front, 4 m) and 2 (behind, 4 m), each facing the speaker,
+    /// so that the listener's side of each path is the same and only the cone differs.
+    fn facing_scene() -> Scene {
+        let mut scene = Scene::new(3);
+        scene.acoustics.direction = crate::spatial::DirectionModel::Pan;
+        scene.acoustics.air_absorption = 0.0;
+        for n in 0..3 {
+            scene.join(n);
+            scene.set_listening(n, true);
+            scene.participants[n].positioned = true;
+        }
+        scene.participants[1].position = [4.0, 0.0, 0.0];
+        scene.participants[1].orientation.yaw = 180.0;
+        scene.participants[2].position = [-4.0, 0.0, 0.0];
+        scene
+    }
+
+    #[test]
+    fn a_cone_shapes_the_direct_sound_by_where_the_listener_is() {
+        let mut scene = facing_scene();
+        let width = scene.width();
+        let mut paths = PathTable::new(3 * width);
+        scene.compute(&mut paths);
+        let front = pair(&paths, width, 0, 1);
+        assert_eq!(
+            front,
+            pair(&paths, width, 0, 2),
+            "no cone: the same all round"
+        );
+
+        scene.participants[0].cone = Cone {
+            inner: 90.0,
+            outer: 180.0,
+            outer_gain: 0.25,
+            outer_cutoff: 1000.0,
+        };
+        scene.dirty = true;
+        scene.compute(&mut paths);
+        assert_eq!(pair(&paths, width, 0, 1), front);
+        let behind = pair(&paths, width, 0, 2);
+        assert!(
+            (behind.0 - front.0 * 0.25).abs() < 1e-6,
+            "{behind:?} {front:?}"
+        );
+        assert!(paths.cutoff[2 * 2] > 999.0 && paths.cutoff[2 * 2] < 1001.0); // listener 2's left ear: the outer cut-off
+        assert!(paths.cutoff[2].is_infinite()); // listener 1, in front: none
+
+        // Turned round, it is the other way about.
+        scene.participants[0].orientation.yaw = 180.0;
+        scene.dirty = true;
+        scene.compute(&mut paths);
+        assert_eq!(pair(&paths, width, 0, 2), front);
+    }
+
+    #[test]
+    fn a_voice_facing_away_is_still_heard_through_the_room_by_its_average_level() {
+        let mut scene = facing_scene();
+        scene.acoustics.room = Room::Hall;
+        let width = scene.width();
+        let mut paths = PathTable::new(3 * width);
+        scene.compute(&mut paths);
+        let everywhere = paths.diffuse[2 * 2];
+        assert!(everywhere > 0.0);
+
+        // Heard only in front: nothing direct behind, but the room has half its energy (a hemisphere).
+        scene.participants[0].cone = Cone {
+            inner: 180.0,
+            outer: 180.0,
+            outer_gain: 0.0,
+            outer_cutoff: crate::spatial::NO_CUTOFF,
+        };
+        scene.dirty = true;
+        scene.compute(&mut paths);
+        assert_eq!(pair(&paths, width, 0, 2), (0.0, 0.0));
+        let ratio = paths.diffuse[2 * 2] / everywhere;
+        assert!((ratio - 0.5f32.sqrt()).abs() < 0.01, "{ratio}");
+        assert!(paths.reflect[2 * 2] > 0.0);
+    }
+
+    #[test]
+    fn an_input_s_own_range_takes_the_place_of_the_element_s() {
+        let mut scene = facing_scene();
+        scene.participants[2].position = [-100.0, 0.0, 0.0]; // beyond the element's 60 m
+        let width = scene.width();
+        let mut paths = PathTable::new(3 * width);
+        scene.compute(&mut paths);
+        assert_eq!(pair(&paths, width, 0, 2), (0.0, 0.0));
+        let near = pair(&paths, width, 0, 1);
+
+        // A range of 200 m, the curve stretched with it: heard at 100 m, as loud at 4 m × 200/60 as before at 4 m.
+        let k = 200.0 / 60.0;
+        scene.participants[0].range = Range {
+            reference: Some(2.0 * k),
+            rolloff: None,
+            max_range: Some(200.0),
+        };
+        scene.participants[1].position = [4.0 * k, 0.0, 0.0];
+        scene.dirty = true;
+        scene.compute(&mut paths);
+        assert!(pair(&paths, width, 0, 2).0 > 0.0);
+        let stretched = pair(&paths, width, 0, 1);
+        assert!(
+            (stretched.0 - near.0).abs() < 1e-6,
+            "{stretched:?} {near:?}"
+        );
+
+        // And a shorter one: silent at 4 × k m, while another voice there is still heard.
+        scene.participants[0].range.max_range = Some(10.0);
+        scene.participants[0].range.reference = None;
+        scene.dirty = true;
+        scene.compute(&mut paths);
+        assert_eq!(pair(&paths, width, 0, 1), (0.0, 0.0));
+    }
+
+    #[test]
+    fn an_input_may_have_its_own_silence_gate() {
+        let mut scene = facing_scene();
+        scene.participants[1].silence_threshold = Some(crate::spatial::SILENCE_OFF);
+        scene.participants[2].silence_threshold = Some(-40.0);
+        let width = scene.width();
+        let mut paths = PathTable::new(3 * width);
+        scene.compute(&mut paths);
+        assert_eq!(paths.silence[0], scene.acoustics.silence_mean_square()); // the element's
+        assert_eq!(paths.silence[1], 0.0); // never gated
+        assert!((paths.silence[2] - 1e-4).abs() < 1e-9);
     }
 }

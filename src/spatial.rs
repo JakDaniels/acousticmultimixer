@@ -108,6 +108,108 @@ impl DistanceParams {
     }
 }
 
+/// A silence threshold (dBFS RMS) as a mean square; 0 = no gate (`SILENCE_OFF` or below).
+pub fn silence_mean_square(threshold: f64) -> f32 {
+    if threshold <= SILENCE_OFF {
+        0.0
+    } else {
+        10f64.powf(threshold / 10.0) as f32
+    }
+}
+
+/// How an input's level depends on the direction it is heard from, as in OpenAL and Web Audio: full inside `inner`
+/// (the cone's whole angle, degrees, around the way it faces), `outer_gain` beyond `outer`, in between going linearly
+/// from one to the other; beyond `outer` a low-pass at `outer_cutoff` too (Hz; 20 kHz or more = none), easing in
+/// across the same angles. Inner and outer 360 (the default): the same in every direction.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Cone {
+    pub inner: f64,
+    pub outer: f64,
+    pub outer_gain: f64,
+    pub outer_cutoff: f64,
+}
+
+impl Default for Cone {
+    fn default() -> Self {
+        Cone {
+            inner: 360.0,
+            outer: 360.0,
+            outer_gain: 0.0,
+            outer_cutoff: NO_CUTOFF,
+        }
+    }
+}
+
+/// A cut-off at or above this is no filter.
+pub const NO_CUTOFF: f64 = 20000.0;
+
+impl Cone {
+    /// The same in every direction: facing makes no difference.
+    pub fn everywhere(&self) -> bool {
+        self.inner >= 360.0 || (self.outer_gain >= 1.0 && self.outer_cutoff >= NO_CUTOFF)
+    }
+
+    /// 0 inside the inner cone … 1 beyond the outer one, for an angle (degrees) off the way it faces.
+    fn outside(&self, angle: f64) -> f64 {
+        let inner = self.inner.clamp(0.0, 360.0) / 2.0;
+        let outer = (self.outer.clamp(0.0, 360.0) / 2.0).max(inner);
+        if angle <= inner {
+            0.0
+        } else if angle >= outer {
+            1.0
+        } else {
+            (angle - inner) / (outer - inner)
+        }
+    }
+
+    /// The level heard at `angle` degrees off the way the input faces.
+    pub fn gain(&self, angle: f64) -> f64 {
+        if self.everywhere() {
+            return 1.0;
+        }
+        1.0 + (self.outer_gain.clamp(0.0, 1.0) - 1.0) * self.outside(angle)
+    }
+
+    /// The low-pass cut-off at `angle` (Hz; infinite = none): from none inside the inner cone down to `outer_cutoff`.
+    pub fn cutoff(&self, angle: f64) -> f64 {
+        let t = self.outside(angle);
+        if self.everywhere() || self.outer_cutoff >= NO_CUTOFF || t <= 0.0 {
+            f64::INFINITY
+        } else {
+            NO_CUTOFF * (self.outer_cutoff.max(20.0) / NO_CUTOFF).powf(t)
+        }
+    }
+
+    /// The level averaged over all directions, by energy (the root of the mean square over the sphere): what the
+    /// input gives the room's reflections and reverb, whichever way it faces.
+    pub fn average(&self) -> f64 {
+        if self.everywhere() {
+            return 1.0;
+        }
+        const STEPS: usize = 360;
+        let step = std::f64::consts::PI / STEPS as f64;
+        let mut sum = 0.0;
+        for i in 0..STEPS {
+            let theta = (i as f64 + 0.5) * step;
+            let g = self.gain(theta.to_degrees());
+            sum += g * g * theta.sin() * step;
+        }
+        (sum / 2.0).sqrt()
+    }
+
+    /// Degrees between the way an input at `from` faces (`facing`) and the direction to `to`; 0 when they coincide.
+    pub fn angle(facing: Orientation, from: [f64; 3], to: [f64; 3]) -> f64 {
+        let [forward, left, up] =
+            facing.to_local([to[0] - from[0], to[1] - from[1], to[2] - from[2]]);
+        let across = (left * left + up * up).sqrt();
+        if across < 1e-9 && forward.abs() < 1e-9 {
+            0.0
+        } else {
+            across.atan2(forward).to_degrees()
+        }
+    }
+}
+
 /// Which way someone faces, in degrees (see the module documentation).
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct Orientation {
@@ -268,11 +370,7 @@ pub struct Acoustics {
 impl Acoustics {
     /// The silence gate's threshold as a mean square of samples (0 = no gate).
     pub fn silence_mean_square(&self) -> f32 {
-        if self.silence_threshold <= SILENCE_OFF {
-            0.0
-        } else {
-            10f64.powf(self.silence_threshold / 10.0) as f32
-        }
+        silence_mean_square(self.silence_threshold)
     }
 
     /// The reverb level as a gain (0 = none).
@@ -416,6 +514,66 @@ pub fn ears(r: &Rendering, acoustics: &Acoustics) -> [Ear; 2] {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_cone_is_full_inside_its_inner_angle_and_outer_gain_beyond_its_outer_one() {
+        let cone = Cone {
+            inner: 60.0,
+            outer: 180.0,
+            outer_gain: 0.2,
+            outer_cutoff: 1000.0,
+        };
+        assert_eq!(cone.gain(0.0), 1.0);
+        assert_eq!(cone.gain(30.0), 1.0);
+        assert!((cone.gain(60.0) - 0.6).abs() < 1e-12); // half way from 30° to 90°
+        assert!((cone.gain(90.0) - 0.2).abs() < 1e-12);
+        assert!((cone.gain(180.0) - 0.2).abs() < 1e-12);
+        assert!(cone.cutoff(20.0).is_infinite());
+        assert!((cone.cutoff(60.0) - (20000.0f64 * 1000.0).sqrt()).abs() < 1e-6); // geometric half way
+        assert!((cone.cutoff(120.0) - 1000.0).abs() < 1e-9);
+
+        let everywhere = Cone::default();
+        assert!(everywhere.everywhere());
+        assert_eq!(everywhere.gain(180.0), 1.0);
+        assert_eq!(everywhere.average(), 1.0);
+        assert!(everywhere.cutoff(180.0).is_infinite());
+    }
+
+    #[test]
+    fn a_cone_s_average_is_by_energy_over_the_sphere() {
+        // Full in the front hemisphere, nothing behind: half the energy.
+        let half = Cone {
+            inner: 180.0,
+            outer: 180.0,
+            outer_gain: 0.0,
+            outer_cutoff: NO_CUTOFF,
+        };
+        assert!((half.average() - 0.5f64.sqrt()).abs() < 1e-3);
+        // Nothing anywhere but straight ahead.
+        let none = Cone {
+            inner: 0.0,
+            outer: 0.0,
+            outer_gain: 0.0,
+            outer_cutoff: NO_CUTOFF,
+        };
+        assert!(none.average() < 1e-3);
+    }
+
+    #[test]
+    fn a_cone_s_angle_is_in_three_dimensions() {
+        let ahead = Orientation::default();
+        assert!((Cone::angle(ahead, [0.0; 3], [5.0, 0.0, 0.0])).abs() < 1e-9);
+        assert!((Cone::angle(ahead, [0.0; 3], [0.0, 5.0, 0.0]) - 90.0).abs() < 1e-9);
+        assert!((Cone::angle(ahead, [0.0; 3], [-5.0, 0.0, 0.0]) - 180.0).abs() < 1e-9);
+        assert!((Cone::angle(ahead, [0.0; 3], [0.0, 0.0, -5.0]) - 90.0).abs() < 1e-9); // below
+        // A loudspeaker on a ceiling pointing down (pitch -90°): straight below it is ahead.
+        let down = Orientation {
+            pitch: -90.0,
+            ..Orientation::default()
+        };
+        assert!(Cone::angle(down, [0.0, 0.0, 4.0], [0.0, 0.0, 0.0]).abs() < 1e-6);
+        assert_eq!(Cone::angle(ahead, [1.0; 3], [1.0; 3]), 0.0);
+    }
+
     use super::*;
 
     fn db(gain: f64) -> f64 {

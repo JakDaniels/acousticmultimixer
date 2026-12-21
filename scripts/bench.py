@@ -56,6 +56,8 @@ def gains(n, pos, listener):
 
 LIVE = False
 ELEMENT_PROPS = ""
+SOURCES = 0  # extra inputs that nobody listens from (audio sources: music, loudspeakers)
+CONES = False  # those inputs with a cone, their own range and no silence gate
 
 
 def source(i, talking, quiet_gap, buffers):
@@ -78,8 +80,16 @@ CAPS = "audio/x-raw,format=F32LE,rate=48000,channels=1"
 def ours(n, talking, quiet_gap, buffers):
     pos = positions(n)
     pads = " ".join(f"sink_{i}::x={x} sink_{i}::y={y} sink_{i}::yaw={yaw}" for i, (x, y, yaw) in enumerate(pos))
-    parts = [f"acousticmultimixer name=m max-participants={n} {ELEMENT_PROPS} {pads}"]
+    # Audio sources: always playing, among the participants, outputs unlinked (nobody listens from them).
+    extra = positions(SOURCES)
+    cone = ("sink_{i}::cone-inner=90 sink_{i}::cone-outer=220 sink_{i}::cone-outer-gain=0.3 "
+            "sink_{i}::cone-outer-cutoff=3000 sink_{i}::max-range=150 sink_{i}::silence-threshold=-150") if CONES else ""
+    pads += " " + " ".join(f"sink_{n + j}::x={x + 2.5} sink_{n + j}::y={y + 2.5} sink_{n + j}::yaw={yaw} {cone.format(i=n + j)}"
+                           for j, (x, y, yaw) in enumerate(extra))
+    parts = [f"acousticmultimixer name=m max-participants={n + SOURCES} {ELEMENT_PROPS} {pads}"]
     parts += [f"{source(i, talking, quiet_gap, buffers)} ! {CAPS} ! m.sink_{i}" for i in range(n)]
+    parts += [f"{source(0, 1, False, buffers).replace('freq=200', f'freq={3000 + 100 * j}')} ! {CAPS} ! m.sink_{n + j}"
+              for j in range(SOURCES)]
     parts += [f"m.mix_{i} ! queue ! fakesink" for i in range(n)]
     return " ".join(parts), []
 
@@ -99,7 +109,8 @@ def matrix(n, talking, quiet_gap, buffers):
 
 def sources_only(n, talking, quiet_gap, buffers):
     """The test sources alone, to subtract: what the mixing itself costs is the rest."""
-    return " ".join(f"{source(i, talking, quiet_gap, buffers)} ! {CAPS} ! fakesink" for i in range(n)), []
+    extra = [f"{source(0, 1, False, buffers)} ! {CAPS} ! fakesink" for _ in range(SOURCES)]
+    return " ".join([f"{source(i, talking, quiet_gap, buffers)} ! {CAPS} ! fakesink" for i in range(n)] + extra), []
 
 
 def child():
@@ -149,11 +160,17 @@ def main():
     ap.add_argument("--live", action="store_true", help="live sources, in real time")
     ap.add_argument("--props", default="", help='acousticmultimixer properties, e.g. "direction-model=pan"')
     ap.add_argument("--ours-only", action="store_true", help="skip the matrix pipeline")
+    ap.add_argument("--sources", type=int, default=0, help="extra inputs nobody listens from, always playing (ours only)")
+    ap.add_argument("--cones", action="store_true", help="give those a cone, a 150 m range and no silence gate")
     ap.add_argument("--child", action="store_true", help=argparse.SUPPRESS)
     args = ap.parse_args()
-    global LIVE, ELEMENT_PROPS
+    global LIVE, ELEMENT_PROPS, SOURCES, CONES
     LIVE = args.live
     ELEMENT_PROPS = args.props
+    SOURCES = args.sources
+    CONES = args.cones
+    if SOURCES:
+        args.ours_only = True
     if args.child:
         return child()
 
@@ -166,6 +183,8 @@ def main():
     ]
     mode = "live" if args.live else "as fast as possible"
     props = f", acousticmultimixer {args.props}" if args.props else ""
+    if SOURCES:
+        props += f", {SOURCES} audio sources{' with cones, 150 m range, no gate' if CONES else ''}"
     print(f"{n} participants, {args.seconds} s of audio, {mode}{props}; CPU % of one core (user + system), with the test")
     print("sources' own cost (sources alone) subtracted\n")
     print("| case | sources alone | acousticmultimixer | matrix (audiointerleave + audiomixmatrix) |")

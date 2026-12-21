@@ -141,6 +141,19 @@ gst-launch-1.0 acousticmultimixer name=m sink_1::y=4 sink_2::x=8 \
     pad, e.g. `trims,sink_0=0.0,sink_2=0.5` (0 = muted for them only, 1 = unchanged, up to 10), multiplied onto
     the computed level. SpatialAudioServer's per-person mute and volume map onto it. A participant leaving is
     removed from everyone's trims, so a newcomer given the same pad number starts clean;
+  - for inputs that are not voices (#12; SpatialAudioServer's audio sources):
+    - a direction cone: `cone-inner`, `cone-outer` (whole angles, degrees, around the way the pad faces; 360, the
+      default, = every direction), `cone-outer-gain` (level beyond the outer angle, linear in between) and
+      `cone-outer-cutoff` (a low-pass easing in across the same angles; 20000 = none). 3D, from `yaw` and `pitch`.
+      The direct sound follows the cone; the reflections and reverb get its level averaged over the sphere by
+      energy (the root of the mean square), so one facing away is still heard through the room. Voices could use it
+      later: a separate decision, as it would change how every room sounds;
+    - its own distance curve: `reference-distance`, `rolloff`, `max-range` (−1 = the element's); the model and
+      `taper` stay the element's, and `taper` goes by the input's own range. SpatialAudioServer offers one "range"
+      number and stretches the room's curve to it (reference and max range scaled together keep the curve's shape).
+      No separate range behind: the cone's lower level there already fades it out sooner;
+    - its own `silence-threshold` (dBFS; −150 = never gated; −200, the default, = the element's): music needs its
+      quiet passages, and with a few such inputs the saving is small;
   - listen-only and talk-only participants need nothing special: an unfed `sink_N` contributes nothing, an
     unlinked `mix_N` is not mixed.
 - **Element properties:** `sample-rate` and `max-participants` (construct-only); the distance model

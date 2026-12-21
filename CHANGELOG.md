@@ -4,6 +4,14 @@ What changed in each release.
 
 ## Unreleased
 
+- For inputs that are not voices (loudspeakers, music: SpatialAudioServer's audio sources), three new `sink_%u` pad
+  properties: a direction cone (`cone-inner`, `cone-outer`, `cone-outer-gain`, `cone-outer-cutoff`), using the pad's
+  facing; with the room's reflections and reverb fed the cone's average level, so one facing away is still heard
+  through the room. Its own distance curve (`reference-distance`, `rolloff`, `max-range`; -1 = the element's). Its
+  own `silence-threshold` (-150 = never gated; -200 = the element's). Unset, everything sounds as before.
+
+## 0.4.0 (2026-11-29)
+
 - `air-absorption` defaults to the room's own value (-1): 0.6 dB/m outdoors, 0.15 in a room (was 0.1 everywhere), so
   walking away from voices outdoors dulls them as distance does; `room-parameters` shows the value in effect. It now
   affects only the direct sound: a room's reverb from its dimensions loses treble to real air (0.1) whatever it is.
