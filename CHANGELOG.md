@@ -4,6 +4,8 @@ What changed in each release.
 
 ## Unreleased
 
+## 0.5.0 (2026-12-21)
+
 - For inputs that are not voices (loudspeakers, music: SpatialAudioServer's audio sources), three new `sink_%u` pad
   properties: a direction cone (`cone-inner`, `cone-outer`, `cone-outer-gain`, `cone-outer-cutoff`), using the pad's
   facing; with the room's reflections and reverb fed the cone's average level, so one facing away is still heard
